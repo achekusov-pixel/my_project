@@ -1,25 +1,29 @@
 import numpy as np
+from tqdm import tqdm
 import matplotlib.pyplot as plt
 import random as rd
 from matplotlib.widgets import Slider, Button
 data = np.fromfile(r'my_project\2dVelModel_SEG_Salt_210_676.dat', dtype = 'float32')
-v_model = data.reshape((210, 676))
+v_model = data.reshape((676, 210)).T
 ny, nx = v_model.shape
 step_x = step_y = 10.0
 u_prev = np.zeros_like(v_model)
 u_curr = np.zeros_like(v_model)
-xs = rd.randint(20, nx-20) * step_x
-ys = rd.randint(5, ny-20) * step_y
+xs = 300 * step_x
+ys = 60 * step_y
 time_step = (1/(np.max(v_model)*np.sqrt((1/step_x**2) + (1/step_y**2)))) * 0.5
-g = 10
-n_steps = 300
+n_steps = int(float(input('Сколько времени моделировать: ')) / time_step)
+level = int(input('Введите уровень приемников (от 1 до ' + str(ny - 2) + '):'))
 n_receivers = int(input('Сколько приёмников? '))
 priemniks = []
 for i in range(n_receivers):
-    xp = rd.randint(20, nx - 20) * step_x
-    yp = rd.randint(5, ny - 20) * step_y
+    xp = np.linspace(5, nx - 20, n_receivers)[i] * step_x
+    yp = level * step_y
     priemniks.append([xp, yp])
 print('Приёмники:', priemniks)
+def ricker(t):
+    a = (np.pi * (2 * t - 1)) ** 2
+    return (1 - 2 * a) * np.exp(-a)
 def check_cfl(v, step_x, step_y, time_step):
     return time_step <= 1/(np.max(v)*np.sqrt((1/step_x**2) + (1/step_y**2))) #критерий CFL
 def proizv(u, step_x, step_y, type): #функция расчета производных для первого, второго и смешаного порядков
@@ -49,21 +53,22 @@ def the_next_one(u_prev, u_curr, step_x, step_y, v, time_step, xs, ys, g): #фу
     u_next[iy, ix] += g
     return u_next
 
-def some_snapshots(N, Ng, u_prev, u_curr, step_x, step_y, v, time_step, xs, ys, g): #создание списков из с фотками системы
+def some_snapshots(N, Ng, u_prev, u_curr, step_x, step_y, v, time_step, xs, ys): #создание списков из с фотками системы
     snaps = [u_curr]
-    for i in range(Ng):
-        if i >= N:
-            return snaps
-        u_next = the_next_one(u_prev, u_curr, step_x, step_y, v, time_step, xs, ys, g)
-        snaps.append(u_next)
-        u_prev = u_curr
-        u_curr = u_next
-    for i in range(Ng, N):
-        u_next = the_next_one(u_prev, u_curr, step_x, step_y, v, time_step, xs, ys, 0)
-        snaps.append(u_next)
-        u_prev = u_curr
-        u_curr = u_next
+    for i in tqdm(range(N)):
+        if i < Ng:
+            gn = ricker(i * time_step) * 20
+            u_next = the_next_one(u_prev, u_curr, step_x, step_y, v, time_step, xs, ys, gn)
+            snaps.append(u_next)
+            u_prev = u_curr
+            u_curr = u_next
+        else:
+            u_next = the_next_one(u_prev, u_curr, step_x, step_y, v, time_step, xs, ys, 0)
+            snaps.append(u_next)
+            u_prev = u_curr
+            u_curr = u_next
     return snaps
+
 
 def seisomotrace(snaps, xp, yp, step_x, step_y): #создание списка занчений для одного приемника сейсмотрассы
     xip = int(round(xp/step_x))
@@ -137,14 +142,38 @@ def add_controls(fig, count, on_change, label='Кадр', with_play=False):
     fig._controls = controls
     return slider
 
-def animate_snaps(snaps, vmax=50): #делает анимацию
-    fig, ax = plt.subplots(figsize=(8, 5))
-    plt.subplots_adjust(bottom=0.25)
-    im = ax.imshow(snaps[0], cmap='seismic', origin='upper',vmin=0, vmax=vmax, aspect='auto')
-    plt.colorbar(im, label='Амплитуда')
+def animate_snaps(snaps, v_model, xs, ys, priemniks, step_x, step_y, vmax=50):
+    fig, ax = plt.subplots(figsize=(10, 5))
+    plt.subplots_adjust(left=0.10, right=0.84, bottom=0.25, top=0.95)
+
+    im_vel = ax.imshow(v_model, cmap='jet', origin='upper', aspect='auto', extent=[0, v_model.shape[1], v_model.shape[0], 0])
+    ax_cb_vel = fig.add_axes([0.04, 0.25, 0.015, 0.65])
+    cbar_vel = fig.colorbar(im_vel, cax=ax_cb_vel)
+    cbar_vel.set_label('Скорость, м/с')
+
+    cmap_wave = plt.get_cmap('seismic').copy()
+    cmap_wave.set_bad((0, 0, 0, 0))
+
+    eps = 0.05 * vmax
+    wave0 = np.ma.masked_where(np.abs(snaps[0]) < eps, snaps[0])
+
+    im_wave = ax.imshow(wave0, cmap=cmap_wave, origin='upper', aspect='auto', vmin=-vmax, vmax=vmax,alpha=0.85,extent=[0, v_model.shape[1], v_model.shape[0], 0])
+    ax_cb_wave = fig.add_axes([0.87, 0.25, 0.015, 0.65])
+    cbar_wave = fig.colorbar(im_wave, cax=ax_cb_wave)
+    cbar_wave.set_label('Амплитуда')
+
+    ixs, iys = xs/step_x, ys/step_y
+    ax.plot(ixs, iys, marker='+', color='red', markersize=12, markeredgecolor='black', label='Источник')
+
+    rx = [p[0] / step_x for p in priemniks]
+    ry = [p[1] / step_y for p in priemniks]
+    ax.plot(rx, ry, marker='v', color='green', markersize=4, linestyle='none', label='Приёмники')
+
+    ax.legend(loc='upper right')
 
     def draw_frame(idx):
-        im.set_array(snaps[idx])
+        wave = np.ma.masked_where(np.abs(snaps[idx]) < eps, snaps[idx])
+        im_wave.set_array(wave)
         fig.canvas.draw_idle()
 
     add_controls(fig, len(snaps), draw_frame, label='Кадр', with_play=True)
@@ -154,9 +183,8 @@ def strace_visual(traces, priemniks, time_step):
     if len(traces) == 0:
         print('Нет приёмников')
         return
-    times = []
-    for i in range(len(traces[0])):
-        times.append(i * time_step)
+
+    times = [i * time_step for i in range(len(traces[0]))]
 
     fig, ax = plt.subplots(figsize=(8, 5), dpi = 300)
     plt.subplots_adjust(bottom=0.25)
@@ -183,10 +211,10 @@ def strace_visual(traces, priemniks, time_step):
     plt.show()
 
 if check_cfl(v_model, step_x, step_y, time_step):
-    snaps = some_snapshots(n_steps, 15, u_prev, u_curr, step_x, step_y, v_model, time_step, xs, ys, g)
+    snaps = some_snapshots(n_steps, n_steps, u_prev, u_curr, step_x, step_y, v_model, time_step, xs, ys)
     choice = int(input('1 — анимация волны, 2 — сейсмотрассы, 3 — оба: '))
     if choice == 1 or choice == 3:
-        animate_snaps(snaps, vmax=50)
+        animate_snaps(snaps, v_model, xs, ys, priemniks, step_x, step_y, vmax=50)
     if choice == 2 or choice == 3:
         traces = []
         for i in priemniks:
