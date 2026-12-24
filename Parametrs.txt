@@ -1,0 +1,15 @@
+rows = 676
+cols = 210
+step_x = 10.0
+step_y = 10.0
+xs_idx = 300
+ys_idx = 60
+cfl_factor = 0.5
+time(seconds) = 0.5
+ricker_freq = 2
+ricker_t0 = 0.5
+ricker_amp = 20
+level = 50
+n_receivers = 20
+vmax = 50
+eps_factor = 0.05
