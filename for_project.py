@@ -3,26 +3,44 @@ from tqdm import tqdm
 import matplotlib.pyplot as plt
 import random as rd
 from matplotlib.widgets import Slider, Button
+params = {}
+with open('my_project/Parametrs.txt', 'r', encoding='utf-8') as f:
+    for line in f:
+        line = line.strip()
+        key, val = line.split('=')
+        params[key.strip()] = val.strip()
+rows = int(params['rows'])
+cols = int(params['cols'])
+step_x = float(params['step_x'])
+step_y = float(params['step_y'])
+xs_idx = int(params['xs_idx'])
+ys_idx = int(params['ys_idx'])
+cfl_factor = float(params['cfl_factor'])
+time = float(params['time(seconds)'])
+ricker_freq = float(params['ricker_freq'])
+ricker_t0 = float(params['ricker_t0'])
+ricker_amp = float(params['ricker_amp'])
+level = int(params['level'])
+n_receivers = int(params['n_receivers'])
+vmax = float(params['vmax'])
+eps_factor = float(params['eps_factor'])
 data = np.fromfile(r'my_project\2dVelModel_SEG_Salt_210_676.dat', dtype = 'float32')
-v_model = data.reshape((676, 210)).T
+v_model = data.reshape((rows, cols)).T
 ny, nx = v_model.shape
-step_x = step_y = 10.0
 u_prev = np.zeros_like(v_model)
 u_curr = np.zeros_like(v_model)
-xs = 300 * step_x
-ys = 60 * step_y
-time_step = (1/(np.max(v_model)*np.sqrt((1/step_x**2) + (1/step_y**2)))) * 0.5
-n_steps = int(float(input('Сколько времени моделировать: ')) / time_step)
-level = int(input('Введите уровень приемников (от 1 до ' + str(ny - 2) + '):'))
-n_receivers = int(input('Сколько приёмников? '))
+xs = xs_idx * step_x
+ys = ys_idx * step_y
+time_step = (1/(np.max(v_model)*np.sqrt((1/step_x**2) + (1/step_y**2)))) * cfl_factor
+n_steps = int(time / time_step)
 priemniks = []
 for i in range(n_receivers):
     xp = np.linspace(5, nx - 20, n_receivers)[i] * step_x
     yp = level * step_y
     priemniks.append([xp, yp])
 print('Приёмники:', priemniks)
-def ricker(t):
-    a = (np.pi * (2 * t - 1)) ** 2
+def ricker(t, ricker_freq, ricker_t0):
+    a = (np.pi * ricker_freq * (t - ricker_t0)) ** 2
     return (1 - 2 * a) * np.exp(-a)
 def check_cfl(v, step_x, step_y, time_step):
     return time_step <= 1/(np.max(v)*np.sqrt((1/step_x**2) + (1/step_y**2))) #критерий CFL
@@ -57,7 +75,7 @@ def some_snapshots(N, Ng, u_prev, u_curr, step_x, step_y, v, time_step, xs, ys):
     snaps = [u_curr]
     for i in tqdm(range(N)):
         if i < Ng:
-            gn = ricker(i * time_step) * 20
+            gn = ricker(i * time_step, ricker_freq, ricker_t0) * ricker_amp
             u_next = the_next_one(u_prev, u_curr, step_x, step_y, v, time_step, xs, ys, gn)
             snaps.append(u_next)
             u_prev = u_curr
@@ -142,7 +160,7 @@ def add_controls(fig, count, on_change, label='Кадр', with_play=False):
     fig._controls = controls
     return slider
 
-def animate_snaps(snaps, v_model, xs, ys, priemniks, step_x, step_y, vmax=50):
+def animate_snaps(snaps, v_model, xs, ys, priemniks, step_x, step_y, vmax, eps_factor):
     fig, ax = plt.subplots(figsize=(10, 5))
     plt.subplots_adjust(left=0.10, right=0.84, bottom=0.25, top=0.95)
 
@@ -154,8 +172,8 @@ def animate_snaps(snaps, v_model, xs, ys, priemniks, step_x, step_y, vmax=50):
     cmap_wave = plt.get_cmap('seismic').copy()
     cmap_wave.set_bad((0, 0, 0, 0))
 
-    eps = 0.05 * vmax
-    wave0 = np.ma.masked_where(np.abs(snaps[0]) < eps, snaps[0])
+
+    wave0 = np.ma.masked_where(np.abs(snaps[0]) < eps_factor * vmax, snaps[0])
 
     im_wave = ax.imshow(wave0, cmap=cmap_wave, origin='upper', aspect='auto', vmin=-vmax, vmax=vmax,alpha=0.85,extent=[0, v_model.shape[1], v_model.shape[0], 0])
     ax_cb_wave = fig.add_axes([0.87, 0.25, 0.015, 0.65])
@@ -172,7 +190,7 @@ def animate_snaps(snaps, v_model, xs, ys, priemniks, step_x, step_y, vmax=50):
     ax.legend(loc='upper right')
 
     def draw_frame(idx):
-        wave = np.ma.masked_where(np.abs(snaps[idx]) < eps, snaps[idx])
+        wave = np.ma.masked_where(np.abs(snaps[idx]) < eps_factor * vmax, snaps[idx])
         im_wave.set_array(wave)
         fig.canvas.draw_idle()
 
@@ -214,7 +232,7 @@ if check_cfl(v_model, step_x, step_y, time_step):
     snaps = some_snapshots(n_steps, n_steps, u_prev, u_curr, step_x, step_y, v_model, time_step, xs, ys)
     choice = int(input('1 — анимация волны, 2 — сейсмотрассы, 3 — оба: '))
     if choice == 1 or choice == 3:
-        animate_snaps(snaps, v_model, xs, ys, priemniks, step_x, step_y, vmax=50)
+        animate_snaps(snaps, v_model, xs, ys, priemniks, step_x, step_y, vmax, eps_factor)
     if choice == 2 or choice == 3:
         traces = []
         for i in priemniks:
